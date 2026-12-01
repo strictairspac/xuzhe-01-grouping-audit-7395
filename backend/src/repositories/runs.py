@@ -5,6 +5,7 @@ from src.database import engine
 from src.encoding import checksum, new_id, now_ms
 from src.models import inputs, results, runs
 from src.repositories.audit import record
+from src.repositories.deliveries import record_difference_slips
 
 
 public = [column for column in runs.c if column.name not in {"claim", "lease_at_ms"}]
@@ -49,10 +50,11 @@ def claim_next():
 
 def finish(run_id: str, claim: str, actor: str, evidence=None, error=None) -> bool:
     with engine.begin() as connection:
+        stamp = now_ms()
         statement = runs.update().where(
             runs.c.id == run_id, runs.c.claim == claim, runs.c.status == Status.RUNNING,
         ).values(
-            status=Status.FAILED if error else Status.SUCCEEDED, finished_at_ms=now_ms(),
+            status=Status.FAILED if error else Status.SUCCEEDED, finished_at_ms=stamp,
             claim=None, lease_at_ms=None, error=error,
         )
         if connection.execute(statement).rowcount != 1:
@@ -61,6 +63,8 @@ def finish(run_id: str, claim: str, actor: str, evidence=None, error=None) -> bo
             connection.execute(results.insert().values(
                 run_id=run_id, checksum=checksum(evidence), evidence=evidence,
             ))
+            # 出单时间即执行完成时间：与批次受理先后无关，决定归本账还是留到下账。
+            record_difference_slips(connection, run_id, stamp, evidence)
         record(connection, actor, Action.COMPLETE, run_id)
         return True
 

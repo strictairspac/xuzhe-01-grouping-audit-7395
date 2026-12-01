@@ -36,3 +36,28 @@ def reconcile(groups: list[dict]) -> dict:
         "ready_for_close": can_close,
         "groups_to_review": sum(not group["ready_for_close"] for group in detail),
     }
+
+
+def difference_entries(groups: list[dict]) -> list[dict]:
+    """逐明细组取出需要交财务核签的差异条目：差额非零，或差额为零但带有待补/单边等问题。
+
+    差异单以「线路 + 保全类别」的明细组为一张单，金额取账单减应收的整数分差额。
+    线路与类别汇总层不重复出单，避免把同一差额按线路和类别各算一次。
+    """
+    entries = []
+    for group in groups:
+        if group["grouping_mask"] != 0:
+            continue
+        difference = group["billed_cents"] - group["expected_cents"]
+        issues = list(group.get("issues") or [])
+        if difference == 0 and not issues:
+            continue
+        entries.append({
+            "route": group["route"],
+            "care": group["care"],
+            "difference_cents": difference,
+            "issues": issues,
+        })
+    entries.sort(key=lambda entry: (entry["route"], entry["care"] or "", entry["difference_cents"]))
+    return entries
+
